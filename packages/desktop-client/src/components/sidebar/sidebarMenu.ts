@@ -6,6 +6,7 @@ export const SIDEBAR_MENU_ITEM_IDS = [
   'tags',
   'rules',
   'bank-sync',
+  'formulas',
 ] as const;
 
 export type SidebarMenuItemId = (typeof SIDEBAR_MENU_ITEM_IDS)[number];
@@ -21,6 +22,7 @@ const SETTINGS_SECTION_IDS = [
   'tags',
   'rules',
   'bank-sync',
+  'formulas',
 ] as const;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
@@ -37,6 +39,11 @@ export function isSidebarMenuItemLocked(id: SidebarMenuItemId): boolean {
 
 export function isSettingsSectionOnMobile(id: SettingsSectionId): boolean {
   return id !== 'schedules';
+}
+
+export function isInMobileSettingsNav(id: SettingsSectionId): boolean {
+  // The formula library is desktop only for now
+  return isSettingsSectionOnMobile(id) && id !== 'formulas';
 }
 
 function isHiddenByDefault(id: SidebarMenuItemId): boolean {

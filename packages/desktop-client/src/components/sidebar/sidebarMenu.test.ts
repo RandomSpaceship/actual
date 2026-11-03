@@ -1,6 +1,7 @@
 import {
   getDefaultSidebarMenuItems,
   getSidebarMenuItemPath,
+  isInMobileSettingsNav,
   isSettingsSectionOnMobile,
   moveSidebarMenuItem,
   parseSidebarMenuItems,
@@ -17,6 +18,7 @@ describe('parseSidebarMenuItems', () => {
       { id: 'tags', hidden: true },
       { id: 'rules', hidden: true },
       { id: 'bank-sync', hidden: true },
+      { id: 'formulas', hidden: true },
     ]);
   });
 
@@ -35,6 +37,7 @@ describe('parseSidebarMenuItems', () => {
       { id: 'tags', hidden: true },
       { id: 'rules', hidden: false },
       { id: 'bank-sync', hidden: true },
+      { id: 'formulas', hidden: true },
     ];
 
     expect(parseSidebarMenuItems(JSON.stringify(saved))).toEqual(saved);
@@ -53,7 +56,7 @@ describe('parseSidebarMenuItems', () => {
     expect(items.filter(item => item.id === 'reports')).toEqual([
       { id: 'reports', hidden: false },
     ]);
-    expect(items).toHaveLength(7);
+    expect(items).toHaveLength(8);
   });
 
   it('inserts missing pages at their default position', () => {
@@ -72,6 +75,7 @@ describe('parseSidebarMenuItems', () => {
       'tags',
       'rules',
       'bank-sync',
+      'formulas',
     ]);
     expect(items.find(item => item.id === 'reports')?.hidden).toBe(false);
     expect(items.find(item => item.id === 'payees')?.hidden).toBe(true);
@@ -143,6 +147,15 @@ describe('isSettingsSectionOnMobile', () => {
     expect(isSettingsSectionOnMobile('tags')).toBe(true);
     expect(isSettingsSectionOnMobile('payees')).toBe(true);
     expect(isSettingsSectionOnMobile('bank-sync')).toBe(true);
+  });
+});
+
+describe('isInMobileSettingsNav', () => {
+  it('leaves schedules and formulas out of the mobile settings menu', () => {
+    expect(isInMobileSettingsNav('schedules')).toBe(false);
+    expect(isInMobileSettingsNav('formulas')).toBe(false);
+    expect(isInMobileSettingsNav('tags')).toBe(true);
+    expect(isInMobileSettingsNav('payees')).toBe(true);
   });
 });
 
