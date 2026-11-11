@@ -420,7 +420,7 @@ To reverse a rename and the formula changes that it made, use undo once.
 
 Actual also changes the query name in every named formula that uses the query. The list shows these named formulas too.
 
-Actual cannot change a name that a formula builds from parts, for example `QUERY("fo" & "od")`. The list of cards does not show these formulas.
+Actual cannot change a name that a formula builds from parts, for example `QUERY("bills" & "2024")`. The list of cards does not show these formulas.
 
 #### Delete a Library Query
 
