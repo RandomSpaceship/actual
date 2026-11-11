@@ -531,9 +531,33 @@ describe('source map', () => {
     expect(result.sourceMap?.rows).toHaveLength(2);
   });
 
-  it('gives no source map when other functions change the rows', async () => {
+  it('follows the rows through SORT', async () => {
+    const plain = await run('=QUERY_GROUP("all", "category")');
+    const sorted = await run('=SORT(QUERY_GROUP("all", "category"), 2, -1)');
+    if (
+      !plain.table ||
+      !plain.sourceMap ||
+      !sorted.table ||
+      !sorted.sourceMap
+    ) {
+      throw new Error('No source map');
+    }
+    // The sort moves rows
+    expect(sorted.table).not.toEqual(plain.table);
+    // Each sorted row has the transactions of the same row before the sort
+    sorted.table.forEach((row, rowIndex) => {
+      const plainRowIndex = plain.table?.findIndex(
+        plainRow => plainRow[0] === row[0],
+      );
+      expect(sorted.sourceMap?.rows[rowIndex]).toEqual(
+        plain.sourceMap?.rows[plainRowIndex ?? -1],
+      );
+    });
+    expect(sorted.sourceMap.isComplete).toBe(true);
+  });
+
+  it('gives no source map when other functions change the cells or join tables', async () => {
     for (const formula of [
-      '=SORT(QUERY_GROUP("all", "category"), 2, 1)',
       '=QUERY_GROUP("all", "category") & "!"',
       '=VSTACK(QUERY_GROUP("all", "category"), QUERY_GROUP("all", "payee"))',
     ]) {

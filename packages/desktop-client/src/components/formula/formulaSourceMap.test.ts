@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   combineTransactionsFilters,
   getQueryTransactionsFilter,
-  getSourceFunctionName,
+  getSourceCall,
   getTableClickFilter,
+  mapPickedTable,
   toFilterConditions,
 } from './formulaSourceMap';
 import type { FormulaSourceMap, TransactionsFilter } from './formulaSourceMap';
@@ -15,45 +16,176 @@ vi.mock('@actual-app/core/platform/client/connection', () => ({
   send: vi.fn(),
 }));
 
-describe('getSourceFunctionName', () => {
-  it('gives the function of a formula that is one call', () => {
-    expect(getSourceFunctionName('=QUERY_GROUP("a", "category")', [])).toBe(
-      'QUERY_GROUP',
-    );
-    expect(getSourceFunctionName(' = query_table("a", TRUE())', [])).toBe(
-      'QUERY_TABLE',
-    );
+describe('getSourceCall', () => {
+  const functionOf = (
+    formula: string,
+    namedFormulas: Parameters<typeof getSourceCall>[1] = [],
+  ) => getSourceCall(formula, namedFormulas)?.functionName ?? null;
+
+  it('gives the call of a formula that is one call', () => {
+    expect(getSourceCall('=QUERY_GROUP("a", "category")', [])).toEqual({
+      functionName: 'QUERY_GROUP',
+      formula: '=QUERY_GROUP("a", "category")',
+      isWrapped: false,
+    });
+    expect(functionOf(' = query_table("a", TRUE())')).toBe('QUERY_TABLE');
     // Brackets and quotes in the text of an argument
-    expect(getSourceFunctionName('=QUERY_GROUP("a ("" b", "payee")', [])).toBe(
-      'QUERY_GROUP',
-    );
+    expect(functionOf('=QUERY_GROUP("a ("" b", "payee")')).toBe('QUERY_GROUP');
   });
 
-  it('gives null for a formula that does more than one call', () => {
+  it('follows the first argument of functions that keep the cells', () => {
+    expect(
+      getSourceCall(
+        '=TAKE(SORT(FILTER(QUERY_GROUP("a, (b", "category"), {1, 0}), 2, -1), 5)',
+        [],
+      ),
+    ).toEqual({
+      functionName: 'QUERY_GROUP',
+      formula: '=QUERY_GROUP("a, (b", "category")',
+      isWrapped: true,
+    });
+    expect(
+      functionOf('=chooseCols(QUERY_PIVOT("a", "category", , "month"), 1, 3)'),
+    ).toBe('QUERY_PIVOT');
+  });
+
+  it('gives null when the cells can come from more than one place or change', () => {
     for (const formula of [
-      '=SORT(QUERY_GROUP("a", "category"))',
       '=QUERY_GROUP("a", "category") & "x"',
+      '=SORT(QUERY_GROUP("a", "category") * 2)',
+      '=SORT(ROUND(QUERY_GROUP("a", "category")))',
+      '=TRANSPOSE(QUERY_GROUP("a", "category"))',
+      '=SORT(QUERY_GROUP("a", "category")) + 1',
       '=QUERY("a")',
+      '=SORT()',
       '=QUERY_GROUP("a", "category"',
     ]) {
-      expect(getSourceFunctionName(formula, [])).toBeNull();
+      expect(functionOf(formula)).toBeNull();
     }
   });
 
-  it('follows a named formula that is all of the formula', () => {
+  it('follows named formulas', () => {
     const namedFormulas = [
       {
         name: 'Spending',
         formula: '=QUERY_PIVOT("a", "category", , "month")',
         uses: [],
       },
-      { name: 'Sorted', formula: '=SORT(Spending)', uses: ['Spending'] },
+      { name: 'Sorted', formula: '=SORT(Spending, 2)', uses: ['Spending'] },
+      { name: 'Doubled', formula: '=Spending * 2', uses: ['Spending'] },
+      { name: 'Loop', formula: '=SORT(Loop)', uses: ['Loop'] },
     ];
-    expect(getSourceFunctionName('=spending', namedFormulas)).toBe(
-      'QUERY_PIVOT',
+    expect(getSourceCall('=spending', namedFormulas)).toEqual({
+      functionName: 'QUERY_PIVOT',
+      formula: '=QUERY_PIVOT("a", "category", , "month")',
+      isWrapped: false,
+    });
+    expect(getSourceCall('=TAKE(Sorted, 3)', namedFormulas)).toMatchObject({
+      functionName: 'QUERY_PIVOT',
+      isWrapped: true,
+    });
+    expect(functionOf('=Doubled', namedFormulas)).toBeNull();
+    expect(functionOf('=Loop', namedFormulas)).toBeNull();
+    expect(functionOf('=Unknown', namedFormulas)).toBeNull();
+  });
+});
+
+describe('mapPickedTable', () => {
+  const rowFilter = (name: string): TransactionsFilter => ({
+    dateRange: null,
+    conditions: [{ customName: name, queryFilter: { name } }],
+  });
+  const query: TransactionsFilter = { dateRange: null, conditions: [] };
+  // QUERY_PIVOT: a header row, a label column and two month columns
+  const pivotTable = [
+    ['', 'Jan', 'Feb'],
+    ['Food', 10, 20],
+    ['Rent', 30, 40],
+    ['Fun', 5, 0],
+  ];
+  const pivotMap: FormulaSourceMap = {
+    query,
+    rows: [null, rowFilter('food'), rowFilter('rent'), rowFilter('fun')],
+    columns: [null, rowFilter('jan'), rowFilter('feb')],
+    isComplete: true,
+    hasAllColumns: true,
+  };
+
+  it('follows sorted rows', () => {
+    const sorted = [pivotTable[0], pivotTable[3], pivotTable[1], pivotTable[2]];
+    expect(mapPickedTable(sorted, pivotTable, pivotMap)).toEqual({
+      ...pivotMap,
+      rows: [null, rowFilter('fun'), rowFilter('food'), rowFilter('rent')],
+    });
+  });
+
+  it('has not all rows after a filter, or with a row two times', () => {
+    const filtered = [pivotTable[0], pivotTable[2]];
+    expect(mapPickedTable(filtered, pivotTable, pivotMap)).toEqual({
+      ...pivotMap,
+      rows: [null, rowFilter('rent')],
+      isComplete: false,
+    });
+    const repeated = [...pivotTable, pivotTable[1]];
+    expect(mapPickedTable(repeated, pivotTable, pivotMap)?.isComplete).toBe(
+      false,
     );
-    expect(getSourceFunctionName('=Sorted', namedFormulas)).toBeNull();
-    expect(getSourceFunctionName('=Unknown', namedFormulas)).toBeNull();
+  });
+
+  it('follows chosen columns', () => {
+    const chosen = pivotTable.map(row => [row[2], row[0]]);
+    expect(mapPickedTable(chosen, pivotTable, pivotMap)).toEqual({
+      ...pivotMap,
+      columns: [rowFilter('feb'), null],
+      hasAllColumns: false,
+    });
+    // The label column has no transactions
+    const withoutLabels = pivotTable.map(row => [row[1], row[2]]);
+    expect(
+      mapPickedTable(withoutLabels, pivotTable, pivotMap)?.hasAllColumns,
+    ).toBe(true);
+  });
+
+  it('gives null when a row or column does not match one source', () => {
+    // Changed cells
+    expect(
+      mapPickedTable(
+        pivotTable.map(row =>
+          row.map(cell => (typeof cell === 'number' ? cell * 2 : cell)),
+        ),
+        pivotTable,
+        pivotMap,
+      ),
+    ).toBeNull();
+    // Two source columns with the same cells, without the header row
+    const sameColumns = [
+      ['Food', 1, 1],
+      ['Rent', 2, 2],
+    ];
+    const sameColumnsMap = {
+      ...pivotMap,
+      rows: [rowFilter('food'), rowFilter('rent')],
+    };
+    expect(
+      mapPickedTable(
+        sameColumns.map(row => [row[0], row[1]]),
+        sameColumns,
+        sameColumnsMap,
+      ),
+    ).toBeNull();
+    // Two source rows with the same cells
+    const sameRows = [
+      ['Cafe', 5],
+      ['Cafe', 5],
+    ];
+    const sameRowsMap: FormulaSourceMap = {
+      query,
+      rows: [rowFilter('one'), rowFilter('two')],
+      columns: null,
+      isComplete: true,
+      hasAllColumns: true,
+    };
+    expect(mapPickedTable([sameRows[0]], sameRows, sameRowsMap)).toBeNull();
   });
 });
 
@@ -181,6 +313,7 @@ describe('getTableClickFilter', () => {
     rows: [null, conditionFilter('category', 'food')],
     columns: [null, january],
     isComplete: true,
+    hasAllColumns: true,
   };
   // QUERY_GROUP: no header row, a label column and a value column
   const longMap: FormulaSourceMap = {
@@ -188,6 +321,7 @@ describe('getTableClickFilter', () => {
     rows: [conditionFilter('category', 'food')],
     columns: null,
     isComplete: true,
+    hasAllColumns: true,
   };
 
   it('gives a value cell its row and column', () => {
@@ -288,6 +422,22 @@ describe('getTableClickFilter', () => {
     // A row still has all of its own transactions
     expect(
       getTableClickFilter(limitedMap, { kind: 'row-total', rowIndex: 0 }),
+    ).not.toBeNull();
+  });
+
+  it('gives no row or grand total when a row does not have all of its columns', () => {
+    const chosenColumnsMap = { ...wideMap, hasAllColumns: false };
+    expect(
+      getTableClickFilter(chosenColumnsMap, { kind: 'row-total', rowIndex: 1 }),
+    ).toBeNull();
+    expect(
+      getTableClickFilter(chosenColumnsMap, { kind: 'grand-total' }),
+    ).toBeNull();
+    expect(
+      getTableClickFilter(chosenColumnsMap, {
+        kind: 'column-total',
+        columnIndex: 1,
+      }),
     ).not.toBeNull();
   });
 });

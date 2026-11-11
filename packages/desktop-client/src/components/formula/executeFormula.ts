@@ -55,7 +55,8 @@ import {
   combineTransactionsFilters,
   getDimensionTransactionsFilter,
   getQueryTransactionsFilter,
-  getSourceFunctionName,
+  getSourceCall,
+  mapPickedTable,
 } from './formulaSourceMap';
 import type { FormulaSourceMap, FormulaSourceRows } from './formulaSourceMap';
 import { fetchQueryGroupRows } from './queryGroup';
@@ -570,6 +571,39 @@ export async function executeFormula({
         formulaQueryContext,
         sourceRows,
         resolveQuery,
+        evaluateSourceCall: sourceFormula => {
+          const sourceNamedFormulas = resolveNamedFormulas(
+            [sourceFormula],
+            library,
+            Object.keys(namedExpressions ?? {}),
+            cardNamedFormulas,
+          );
+          if (
+            sourceNamedFormulas.issues.some(issue => issue.severity === 'error')
+          ) {
+            return null;
+          }
+          // New request lists, so that they have only the requests of the
+          // source call. The results are already there from the formula.
+          const sourceQueryContext = {
+            ...formulaQueryContext,
+            queryGroupRequests: new Map(),
+            queryTableNames: new Set<string>(),
+            budgetQueryRequests: new Map(),
+          };
+          const sourceEvaluation = evaluateFormulaWithContext({
+            formula: sourceFormula,
+            formulaQueryContext: sourceQueryContext,
+            locale: formulaLocale,
+            namedExpressions,
+            namedFormulas: sourceNamedFormulas.namedFormulas,
+          });
+          if (sourceEvaluation.cellError) return null;
+          return {
+            table: sourceEvaluation.table ?? [[sourceEvaluation.value]],
+            formulaQueryContext: sourceQueryContext,
+          };
+        },
       });
     } catch (err) {
       // The table is still right, only the clicks do not work
@@ -908,10 +942,10 @@ export async function fetchQueryTable(
   };
 }
 
-// The source map of a formula that is one call of QUERY_GROUP, QUERY_PIVOT,
-// QUERY_TABLE or a _COUNT form, or a named formula that is one call. Other
-// functions, such as FILTER and SORT, can change the rows, so other formulas
-// get no source map.
+// The source map of a formula with one source call of QUERY_GROUP,
+// QUERY_PIVOT, QUERY_TABLE or a _COUNT form (see getSourceCall). The call can
+// be in a named formula, and in functions that only remove, move or sort rows
+// and columns, such as SORT and FILTER.
 async function getFormulaSourceMap({
   formula,
   table,
@@ -919,6 +953,7 @@ async function getFormulaSourceMap({
   formulaQueryContext,
   sourceRows,
   resolveQuery,
+  evaluateSourceCall,
 }: {
   formula: string;
   table: FormulaTable;
@@ -926,12 +961,25 @@ async function getFormulaSourceMap({
   formulaQueryContext: Required<FormulaQueryContext>;
   sourceRows: SourceRowsByCall;
   resolveQuery: QueryResolver;
+  // The table of the call alone, and its requests. null: an error.
+  evaluateSourceCall: (sourceFormula: string) => {
+    table: FormulaTable;
+    formulaQueryContext: Required<FormulaQueryContext>;
+  } | null;
 }): Promise<FormulaSourceMap | undefined> {
-  const functionName = getSourceFunctionName(formula, namedFormulas);
-  if (!functionName) return undefined;
+  const sourceCall = getSourceCall(formula, namedFormulas);
+  if (!sourceCall) return undefined;
+  const { functionName } = sourceCall;
 
-  // The call is all of the formula, so it is the only request
-  const { queryGroupRequests, queryTableNames } = formulaQueryContext;
+  // The source call alone. A call that is all of the formula already has it.
+  const source = sourceCall.isWrapped
+    ? evaluateSourceCall(sourceCall.formula)
+    : { table, formulaQueryContext };
+  if (!source) return undefined;
+  const sourceTable = source.table;
+
+  // The call is the only request
+  const { queryGroupRequests, queryTableNames } = source.formulaQueryContext;
   let queryName: string;
   let rows: FormulaSourceRows | undefined;
   const isQueryTable = functionName === 'QUERY_TABLE';
@@ -955,7 +1003,7 @@ async function getFormulaSourceMap({
   // A query without rows gives one empty row. The header row of QUERY_TABLE
   // comes before the rows.
   const headerRowCount =
-    rows.rows.length === 0 ? 0 : table.length - rows.rows.length;
+    rows.rows.length === 0 ? 0 : sourceTable.length - rows.rows.length;
   if (headerRowCount !== 0 && headerRowCount !== 1) return undefined;
 
   const { query } = resolveQuery(queryName);
@@ -967,14 +1015,17 @@ async function getFormulaSourceMap({
   );
   if (!queryFilter) return undefined;
 
-  return {
+  const sourceMap: FormulaSourceMap = {
     ...rows,
     query: queryFilter,
     rows:
       rows.rows.length === 0
-        ? table.map(() => null)
+        ? sourceTable.map(() => null)
         : [...Array.from({ length: headerRowCount }, () => null), ...rows.rows],
+    hasAllColumns: true,
   };
+  if (!sourceCall.isWrapped) return sourceMap;
+  return mapPickedTable(table, sourceTable, sourceMap) ?? undefined;
 }
 
 // The table view shows at most this part of a table. The formula still gets

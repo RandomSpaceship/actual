@@ -39,12 +39,17 @@ export type FormulaSourceMap = {
   // transactions of its row.
   columns: Array<TransactionsFilter | null> | null;
   // The rows have all of the transactions of the query. A query with a limit
-  // can stop before the end.
+  // can stop before the end, and FILTER or TAKE can remove rows.
   isComplete: boolean;
+  // Each row has all of its columns, one time. CHOOSECOLS can remove columns.
+  hasAllColumns: boolean;
 };
 
 // The rows and columns of one source function call, before the formula runs
-export type FormulaSourceRows = Omit<FormulaSourceMap, 'query'>;
+export type FormulaSourceRows = Omit<
+  FormulaSourceMap,
+  'query' | 'hasAllColumns'
+>;
 
 // The functions that give a table with one row (and column) for each group
 // of transactions
@@ -54,6 +59,17 @@ const sourceFunctionNames = new Set([
   'QUERY_PIVOT',
   'QUERY_PIVOT_COUNT',
   'QUERY_TABLE',
+]);
+
+// The functions that give some of the rows and columns of their first
+// argument, in the same or a different order, and do not change the cells
+const cellKeepingFunctionNames = new Set([
+  'SORT',
+  'FILTER',
+  'TAKE',
+  'DROP',
+  'CHOOSEROWS',
+  'CHOOSECOLS',
 ]);
 
 export function combineTransactionsFilters(
@@ -154,6 +170,7 @@ export function getRowTransactionsFilter(
   sourceMap: FormulaSourceMap,
   rowIndex: number,
 ): TransactionsFilter | null {
+  if (!sourceMap.hasAllColumns) return null;
   const rowFilter = sourceMap.rows[rowIndex] ?? null;
   return rowFilter && combineTransactionsFilters(sourceMap.query, rowFilter);
 }
@@ -175,7 +192,9 @@ export function getColumnTransactionsFilter(
 export function getTableTransactionsFilter(
   sourceMap: FormulaSourceMap,
 ): TransactionsFilter | null {
-  return sourceMap.isComplete ? sourceMap.query : null;
+  return sourceMap.isComplete && sourceMap.hasAllColumns
+    ? sourceMap.query
+    : null;
 }
 
 // A part of the table view. The row and column indexes are in the full table,
@@ -346,35 +365,206 @@ export async function getQueryTransactionsFilter(
   };
 }
 
-// The source function of a formula that is one call of it, for example
-// =QUERY_GROUP("spending", "category"). A formula that is only the name of a
-// named formula gives the call of that named formula. null: the formula does more than
-// one call, so its cells can come from more than one place.
-export function getSourceFunctionName(
+// The source function call of a formula, for example
+// =QUERY_GROUP("spending", "category"). The call can be the first argument of
+// functions that keep the cells, as in =SORT(QUERY_GROUP("spending",
+// "category"), 2, -1). A name of a named formula gives the call of that named
+// formula. null: the cells can come from more than one place, or the formula
+// can change them.
+export type SourceCall = {
+  functionName: string;
+  // The call alone, as a formula
+  formula: string;
+  // Functions around the call can remove or move rows and columns
+  isWrapped: boolean;
+};
+
+export function getSourceCall(
   formula: string,
   namedFormulas: ResolvedNamedFormula[],
-): string | null {
+  // Upper case. A named formula cannot use itself, but stop a loop all the same.
+  followedNames: ReadonlySet<string> = new Set(),
+): SourceCall | null {
   const body = formula.replace(/^\s*=/, '').trim();
 
   const namedFormulaName = body.match(/^[A-Za-z_][\w.]*$/)?.[0];
   if (namedFormulaName !== undefined) {
+    const upperName = namedFormulaName.toUpperCase();
+    // A formula can name a named formula that is not there
     const namedFormula = namedFormulas.find(
-      candidate =>
-        candidate.name.toUpperCase() === namedFormulaName.toUpperCase(),
+      candidate => candidate.name.toUpperCase() === upperName,
     );
-    // A named formula cannot use itself, but a formula can name one that is not
-    // there
-    if (!namedFormula || namedFormula.formula === formula) return null;
-    return getSourceFunctionName(namedFormula.formula, namedFormulas);
+    if (!namedFormula || followedNames.has(upperName)) return null;
+    return getSourceCall(
+      namedFormula.formula,
+      namedFormulas,
+      new Set([...followedNames, upperName]),
+    );
   }
 
   const call = body.match(/^([A-Za-z_][\w.]*)\s*\(/);
   if (!call) return null;
   const functionName = call[1].toUpperCase();
-  if (!sourceFunctionNames.has(functionName)) return null;
   const callEnd = findCallEnd(body, call[0].length);
   if (callEnd === null || body.slice(callEnd + 1).trim() !== '') return null;
-  return functionName;
+
+  if (sourceFunctionNames.has(functionName)) {
+    return { functionName, formula: `=${body}`, isWrapped: false };
+  }
+  if (!cellKeepingFunctionNames.has(functionName)) return null;
+  // The other arguments only select or sort, so they can be any formula
+  const [firstArgument] = splitArguments(body.slice(call[0].length, callEnd));
+  if (!firstArgument?.trim()) return null;
+  const innerCall = getSourceCall(firstArgument, namedFormulas, followedNames);
+  return innerCall && { ...innerCall, isWrapped: true };
+}
+
+// The arguments of a call, without the brackets. Commas in text, in
+// brackets and in array braces are not separators.
+function splitArguments(text: string): string[] {
+  const argumentTexts: string[] = [];
+  let depth = 0;
+  let isInText = false;
+  let argumentStart = 0;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (character === '"') {
+      isInText = !isInText;
+    } else if (isInText) {
+      continue;
+    } else if (character === '(' || character === '{') {
+      depth++;
+    } else if (character === ')' || character === '}') {
+      depth--;
+    } else if (character === ',' && depth === 0) {
+      argumentTexts.push(text.slice(argumentStart, index));
+      argumentStart = index + 1;
+    }
+  }
+  argumentTexts.push(text.slice(argumentStart));
+  return argumentTexts;
+}
+
+type TableValues = ReadonlyArray<ReadonlyArray<unknown>>;
+
+// The source map of a table that the functions of getSourceCall made from
+// the table of the source call. Each table column must have the cells of one
+// source column, and each table row the cells of one source row. null: a
+// column or a row matches no source column or row, or more than one.
+export function mapPickedTable(
+  table: TableValues,
+  sourceTable: TableValues,
+  sourceMap: FormulaSourceMap,
+): FormulaSourceMap | null {
+  const getCell = (
+    values: TableValues,
+    rowIndex: number,
+    columnIndex: number,
+  ) => values[rowIndex]?.[columnIndex] ?? null;
+  const getColumnCount = (values: TableValues) =>
+    Math.max(0, ...values.map(row => row.length));
+  const columnCount = getColumnCount(table);
+  const sourceColumnCount = getColumnCount(sourceTable);
+
+  const sourceColumnValues = Array.from(
+    { length: sourceColumnCount },
+    (_, sourceColumnIndex) =>
+      new Set(
+        sourceTable.map((_row, sourceRowIndex) =>
+          getCell(sourceTable, sourceRowIndex, sourceColumnIndex),
+        ),
+      ),
+  );
+  const columnSources: number[] = [];
+  for (let columnIndex = 0; columnIndex < columnCount; columnIndex++) {
+    const candidates = sourceColumnValues.flatMap(
+      (values, sourceColumnIndex) =>
+        table.every((_row, rowIndex) =>
+          values.has(getCell(table, rowIndex, columnIndex)),
+        )
+          ? [sourceColumnIndex]
+          : [],
+    );
+    if (candidates.length !== 1) return null;
+    columnSources.push(candidates[0]);
+  }
+
+  // The source rows of each set of cells, in the order of the table columns
+  const getRowKey = (
+    values: TableValues,
+    rowIndex: number,
+    columnIndexes: number[],
+  ) =>
+    JSON.stringify(
+      columnIndexes.map(columnIndex => getCell(values, rowIndex, columnIndex)),
+    );
+  const sourceRowsByKey = new Map<string, number[]>();
+  sourceTable.forEach((_row, sourceRowIndex) => {
+    const key = getRowKey(sourceTable, sourceRowIndex, columnSources);
+    sourceRowsByKey.set(key, [
+      ...(sourceRowsByKey.get(key) ?? []),
+      sourceRowIndex,
+    ]);
+  });
+  const allColumnIndexes = Array.from(
+    { length: columnCount },
+    (_, index) => index,
+  );
+  const rowSources: number[] = [];
+  for (let rowIndex = 0; rowIndex < table.length; rowIndex++) {
+    const candidates =
+      sourceRowsByKey.get(getRowKey(table, rowIndex, allColumnIndexes)) ?? [];
+    if (candidates.length !== 1) return null;
+    rowSources.push(candidates[0]);
+  }
+
+  // Each source row or column with transactions is there one time, and no
+  // other source row or column is there more than one time
+  const hasEachOneTime = (
+    sources: number[],
+    sourceCount: number,
+    isNeeded: (sourceIndex: number) => boolean,
+  ) => {
+    const counts = new Map<number, number>();
+    sources.forEach(source =>
+      counts.set(source, (counts.get(source) ?? 0) + 1),
+    );
+    return Array.from(
+      { length: sourceCount },
+      (_, sourceIndex) => sourceIndex,
+    ).every(sourceIndex => {
+      const count = counts.get(sourceIndex) ?? 0;
+      return count === 1 || (count === 0 && !isNeeded(sourceIndex));
+    });
+  };
+  const { columns } = sourceMap;
+  return {
+    query: sourceMap.query,
+    rows: rowSources.map(
+      sourceRowIndex => sourceMap.rows[sourceRowIndex] ?? null,
+    ),
+    columns:
+      columns &&
+      columnSources.map(
+        sourceColumnIndex => columns[sourceColumnIndex] ?? null,
+      ),
+    isComplete:
+      sourceMap.isComplete &&
+      hasEachOneTime(
+        rowSources,
+        sourceTable.length,
+        sourceRowIndex => sourceMap.rows[sourceRowIndex] != null,
+      ),
+    // In a long table each column reads the transactions of its row, so a
+    // row total needs all of them
+    hasAllColumns:
+      sourceMap.hasAllColumns &&
+      hasEachOneTime(
+        columnSources,
+        sourceColumnCount,
+        sourceColumnIndex => !columns || columns[sourceColumnIndex] != null,
+      ),
+  };
 }
 
 // The position of the ")" that closes the call, or null. Text in quotes

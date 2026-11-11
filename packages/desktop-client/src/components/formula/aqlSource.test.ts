@@ -376,7 +376,30 @@ describe('QUERY_TABLE source map', () => {
       ],
       columns: null,
       isComplete: true,
+      hasAllColumns: true,
     });
+  });
+
+  it('follows the rows through SORT and TAKE', async () => {
+    const { sourceMap } = await run(
+      '=TAKE(SORT(QUERY_TABLE("spendByPayee"), 1, -1), 2)',
+      'table',
+    );
+    expect(sourceMap?.rows.map(row => row?.conditions[0])).toMatchObject([
+      { customName: 'payee.name: Shop' },
+      { customName: 'payee.name: Cafe' },
+    ]);
+    // The rows that TAKE removed are not in the totals
+    expect(sourceMap?.isComplete).toBe(false);
+    expect(sourceMap?.hasAllColumns).toBe(true);
+  });
+
+  it('gives no source map when a function changes the cells', async () => {
+    const { sourceMap } = await run(
+      '=SORT(CHOOSECOLS(QUERY_TABLE("spendByPayee"), 2) * 2)',
+      'table',
+    );
+    expect(sourceMap).toBeUndefined();
   });
 
   it('gives the filter of the query as one condition', async () => {
