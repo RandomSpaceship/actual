@@ -180,6 +180,7 @@ export function FormulaCard({
             columns={meta?.tableColumns}
             headerRow={isHeaderRowShown}
             totals={meta?.tableTotals}
+            sourceMap={sourceMap}
             compact
             style={{
               flex: 1,

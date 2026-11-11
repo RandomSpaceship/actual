@@ -672,6 +672,7 @@ function FormulaInner({ widget }: FormulaInnerProps) {
                   columns={tableColumns}
                   headerRow={isHeaderRowShown}
                   totals={tableTotals}
+                  sourceMap={hasUnsavedChanges ? null : sourceMap}
                   style={{ flex: 1, padding: 10 }}
                 />
               ) : (

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
+import { useResponsive } from '@actual-app/components/hooks/useResponsive';
 import { styles } from '@actual-app/components/styles';
 import type { CSSProperties } from '@actual-app/components/styles';
 import { theme } from '@actual-app/components/theme';
@@ -11,6 +12,7 @@ import type {
   FormulaTableHeader,
   FormulaTableTotals,
 } from '@actual-app/core/types/models';
+import { css } from '@emotion/css';
 
 import { FinancialText } from '#components/FinancialText';
 import { PrivacyFilter } from '#components/PrivacyFilter';
@@ -22,6 +24,14 @@ import {
   isFormulaValueFormattable,
   useFormulaValueFormatter,
 } from './formatFormulaValue';
+import type {
+  FormulaSourceMap,
+  FormulaTableClickTarget,
+} from './formulaSourceMap';
+import {
+  clickableTableCellAttribute,
+  useFormulaTransactions,
+} from './useFormulaTransactions';
 
 type FormulaTableProps = {
   table: FormulaTableData;
@@ -31,8 +41,17 @@ type FormulaTableProps = {
   totals?: FormulaTableTotals;
   // Small text and rows, as the custom report table on a dashboard card
   compact?: boolean;
+  // The transactions of the table cells. Without it, a cell does not open
+  // its transactions.
+  sourceMap?: FormulaSourceMap | null;
   style?: CSSProperties;
 };
+
+// A cell that opens its transactions, as in the custom report table
+const clickableCellClassName = css({
+  cursor: 'pointer',
+  ':hover': { textDecoration: 'underline' },
+});
 
 export function FormulaTable({
   table,
@@ -40,10 +59,27 @@ export function FormulaTable({
   headerRow = false,
   totals = 'none',
   compact = false,
+  sourceMap = null,
   style,
 }: FormulaTableProps) {
   const { t } = useTranslation();
   const formatFormulaValue = useFormulaValueFormatter();
+  const { isNarrowWidth } = useResponsive();
+  // As the custom report table, a phone opens no transactions
+  const transactions = useFormulaTransactions(isNarrowWidth ? null : sourceMap);
+  // The index in the full table of the first body row
+  const firstBodyRowIndex = headerRow ? 1 : 0;
+
+  // The props that make a cell open its transactions, or none
+  function getClickProps(target: FormulaTableClickTarget) {
+    const filter = transactions.getTableFilter(target);
+    if (!filter) return {};
+    return {
+      [clickableTableCellAttribute]: true,
+      className: clickableCellClassName,
+      onClick: () => transactions.openFilter(filter),
+    };
+  }
 
   const bodyRows = headerRow ? table.slice(1) : table;
   const columnTypes = getFormulaTableColumnTypes(table, columns, headerRow);
@@ -84,6 +120,7 @@ export function FormulaTable({
     type: FormulaTableColumnType,
     columnIndex: number,
     extraStyle?: CSSProperties,
+    target?: FormulaTableClickTarget,
   ) {
     const cellStyle: CSSProperties = {
       ...cellSize,
@@ -104,8 +141,10 @@ export function FormulaTable({
       );
     }
     const text = formatFormulaValue(cell, type);
+    // An empty cell, such as a total of no numbers, opens nothing
+    const clickProps = target && cell !== null ? getClickProps(target) : {};
     return (
-      <td key={columnIndex} style={cellStyle}>
+      <td key={columnIndex} style={cellStyle} {...clickProps}>
         {type === 'money' ? (
           <FinancialText>
             <PrivacyFilter>{text}</PrivacyFilter>
@@ -121,6 +160,7 @@ export function FormulaTable({
 
   return (
     <View
+      onPointerDown={transactions.onPointerDown}
       style={{
         width: '100%',
         overflow: 'auto',
@@ -149,6 +189,9 @@ export function FormulaTable({
                 <th
                   key={columnIndex}
                   scope="col"
+                  {...(headerRow && columnIndex < shownTypes.length
+                    ? getClickProps({ kind: 'header', columnIndex })
+                    : {})}
                   style={{
                     position: 'sticky',
                     top: 0,
@@ -178,7 +221,17 @@ export function FormulaTable({
           {shownBodyRows.map((row, rowIndex) => (
             <tr key={rowIndex}>
               {shownTypes.map((type, columnIndex) =>
-                renderCell(row[columnIndex] ?? null, type, columnIndex),
+                renderCell(
+                  row[columnIndex] ?? null,
+                  type,
+                  columnIndex,
+                  undefined,
+                  {
+                    kind: 'cell',
+                    rowIndex: firstBodyRowIndex + rowIndex,
+                    columnIndex,
+                  },
+                ),
               )}
               {tableTotals.rowTotals &&
                 renderCell(
@@ -186,6 +239,10 @@ export function FormulaTable({
                   tableTotals.totalColumnType,
                   shownTypes.length,
                   { fontWeight: 600 },
+                  {
+                    kind: 'row-total',
+                    rowIndex: firstBodyRowIndex + rowIndex,
+                  },
                 )}
             </tr>
           ))}
@@ -214,6 +271,10 @@ export function FormulaTable({
                         total !== 0
                         ? { ...totalsBorder, color: getAmountColor(total) }
                         : totalsBorder,
+                      // The last total is the total of the totals column
+                      columnIndex >= shownTypes.length
+                        ? { kind: 'grand-total' }
+                        : { kind: 'column-total', columnIndex },
                     ),
               )}
             </tr>

@@ -178,6 +178,47 @@ export function getTableTransactionsFilter(
   return sourceMap.isComplete ? sourceMap.query : null;
 }
 
+// A part of the table view. The row and column indexes are in the full table,
+// with the header row.
+export type FormulaTableClickTarget =
+  | { kind: 'cell'; rowIndex: number; columnIndex: number }
+  // A cell of the header row, when the first table row is the header
+  | { kind: 'header'; columnIndex: number }
+  | { kind: 'row-total'; rowIndex: number }
+  | { kind: 'column-total'; columnIndex: number }
+  | { kind: 'grand-total' };
+
+// The transactions of a part of the table view. A value cell gives its cell,
+// a label cell its row (its column has no filter), a header cell its column
+// and a total its row, its column or the query. null: nothing opens.
+export function getTableClickFilter(
+  sourceMap: FormulaSourceMap,
+  target: FormulaTableClickTarget,
+): TransactionsFilter | null {
+  switch (target.kind) {
+    case 'cell':
+      return getCellTransactionsFilter(
+        sourceMap,
+        target.rowIndex,
+        target.columnIndex,
+      );
+    case 'header':
+      // A first row with transactions is a data row that shows as the header
+      if (sourceMap.rows[0] !== null || !sourceMap.columns) return null;
+      return getCellTransactionsFilter(sourceMap, 0, target.columnIndex);
+    case 'row-total':
+      return getRowTransactionsFilter(sourceMap, target.rowIndex);
+    case 'column-total':
+      return getColumnTransactionsFilter(sourceMap, target.columnIndex);
+    case 'grand-total':
+      return getTableTransactionsFilter(sourceMap);
+    default: {
+      const unknownTarget: never = target;
+      throw new Error(`Unknown target ${JSON.stringify(unknownTarget)}`);
+    }
+  }
+}
+
 // The filters for the transactions page
 export function toFilterConditions(
   filter: TransactionsFilter,

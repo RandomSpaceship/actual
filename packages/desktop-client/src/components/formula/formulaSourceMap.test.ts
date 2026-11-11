@@ -6,8 +6,10 @@ import {
   combineTransactionsFilters,
   getQueryTransactionsFilter,
   getSourceFunctionName,
+  getTableClickFilter,
   toFilterConditions,
 } from './formulaSourceMap';
+import type { FormulaSourceMap, TransactionsFilter } from './formulaSourceMap';
 
 vi.mock('@actual-app/core/platform/client/connection', () => ({
   send: vi.fn(),
@@ -144,5 +146,148 @@ describe('getQueryTransactionsFilter', () => {
         null,
       ),
     ).toBeNull();
+  });
+});
+
+describe('getTableClickFilter', () => {
+  const isCondition = (
+    field: 'account' | 'category',
+    value: string,
+  ): RuleConditionEntity => ({
+    field,
+    op: 'is',
+    value,
+    type: 'id',
+  });
+  const conditionFilter = (
+    field: 'account' | 'category',
+    value: string,
+  ): TransactionsFilter => ({
+    dateRange: null,
+    conditions: [isCondition(field, value)],
+  });
+  const query: TransactionsFilter = {
+    dateRange: { start: '2026-01-01', end: '2026-12-31' },
+    conditions: [isCondition('account', 'checking')],
+  };
+  const january: TransactionsFilter = {
+    dateRange: { start: '2026-01-01', end: '2026-01-31' },
+    conditions: [],
+  };
+
+  // QUERY_PIVOT: a header row, a label column, a column for each month
+  const wideMap: FormulaSourceMap = {
+    query,
+    rows: [null, conditionFilter('category', 'food')],
+    columns: [null, january],
+    isComplete: true,
+  };
+  // QUERY_GROUP: no header row, a label column and a value column
+  const longMap: FormulaSourceMap = {
+    query,
+    rows: [conditionFilter('category', 'food')],
+    columns: null,
+    isComplete: true,
+  };
+
+  it('gives a value cell its row and column', () => {
+    expect(
+      getTableClickFilter(wideMap, {
+        kind: 'cell',
+        rowIndex: 1,
+        columnIndex: 1,
+      }),
+    ).toEqual({
+      dateRange: { start: '2026-01-01', end: '2026-01-31' },
+      conditions: [
+        isCondition('account', 'checking'),
+        isCondition('category', 'food'),
+      ],
+    });
+  });
+
+  it('gives a label cell its row', () => {
+    const rowFilter = {
+      dateRange: query.dateRange,
+      conditions: [
+        isCondition('account', 'checking'),
+        isCondition('category', 'food'),
+      ],
+    };
+    expect(
+      getTableClickFilter(wideMap, {
+        kind: 'cell',
+        rowIndex: 1,
+        columnIndex: 0,
+      }),
+    ).toEqual(rowFilter);
+    expect(
+      getTableClickFilter(longMap, {
+        kind: 'cell',
+        rowIndex: 0,
+        columnIndex: 0,
+      }),
+    ).toEqual(rowFilter);
+    expect(
+      getTableClickFilter(wideMap, { kind: 'row-total', rowIndex: 1 }),
+    ).toEqual(rowFilter);
+  });
+
+  it('gives a header cell its column, but not the label column', () => {
+    expect(
+      getTableClickFilter(wideMap, { kind: 'header', columnIndex: 1 }),
+    ).toEqual({
+      dateRange: { start: '2026-01-01', end: '2026-01-31' },
+      conditions: [isCondition('account', 'checking')],
+    });
+    expect(
+      getTableClickFilter(wideMap, { kind: 'header', columnIndex: 0 }),
+    ).toBeNull();
+    expect(
+      getTableClickFilter(wideMap, {
+        kind: 'cell',
+        rowIndex: 0,
+        columnIndex: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it('gives no header filter for a data row that shows as the header', () => {
+    expect(
+      getTableClickFilter(
+        { ...wideMap, rows: [conditionFilter('category', 'food')] },
+        { kind: 'header', columnIndex: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      getTableClickFilter(longMap, { kind: 'header', columnIndex: 1 }),
+    ).toBeNull();
+  });
+
+  it('gives a column total its column, and the grand total the query', () => {
+    expect(
+      getTableClickFilter(wideMap, { kind: 'column-total', columnIndex: 1 }),
+    ).toEqual({
+      dateRange: { start: '2026-01-01', end: '2026-01-31' },
+      conditions: [isCondition('account', 'checking')],
+    });
+    expect(
+      getTableClickFilter(longMap, { kind: 'column-total', columnIndex: 1 }),
+    ).toEqual(query);
+    expect(getTableClickFilter(wideMap, { kind: 'grand-total' })).toEqual(
+      query,
+    );
+  });
+
+  it('gives no column or grand total when the rows do not have all of the query', () => {
+    const limitedMap = { ...longMap, isComplete: false };
+    expect(
+      getTableClickFilter(limitedMap, { kind: 'column-total', columnIndex: 1 }),
+    ).toBeNull();
+    expect(getTableClickFilter(limitedMap, { kind: 'grand-total' })).toBeNull();
+    // A row still has all of its own transactions
+    expect(
+      getTableClickFilter(limitedMap, { kind: 'row-total', rowIndex: 0 }),
+    ).not.toBeNull();
   });
 });
