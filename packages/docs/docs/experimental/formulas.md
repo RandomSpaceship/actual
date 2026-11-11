@@ -693,7 +693,7 @@ A table shows at most 500 rows and 60 columns. A larger table shows a warning on
 To give the columns names and types:
 
 1. Open the card editor.
-2. Under **Columns**, give each column a name and a type.
+2. Under **Columns**, give each column a name and a type. An empty name box shows the name that the column has now, for example the name from the header row.
 3. Click **Save widget**.
 
 The column types are:
@@ -703,13 +703,13 @@ The column types are:
 - **Number**: a number, with your number format.
 - **Date**: a date, with your date format. A month such as `2024-01` shows as `Jan '24`.
 - **Text**: the value as it is.
-- **Automatic** (the default): **Money** for a column of numbers, and **Text** for other columns.
+- **Automatic** (the default): **Money** for a column of numbers, **Date** for a column of dates such as `2024-01-31` or `2024-01`, and **Text** for other columns. The type select shows the type that **Automatic** gives, for example **Automatic (Money)**.
 
 If a cell does not fit the type of its column, the cell shows the value as the formula gives it. For example, text in a **Money** column shows as text. The editor then shows a warning for that column.
 
 The **Header row** setting has three options:
 
-- **Automatic** (the default): the first row of the table is the header row when the first row has no numbers, and a column has text in the first row and only numbers below it. A table from `QUERY_PIVOT` gets a header row this way. A table from `QUERY_GROUP` does not.
+- **Automatic** (the default): the first row of the table is the header row when the first row has no numbers, and a column has text in the first row and only numbers below it. A table from `QUERY_PIVOT` gets a header row this way. A table from `QUERY_GROUP` does not. The select shows the result, **Automatic (first row)** or **Automatic (column names)**.
 - **First row**: the first row of the table is always the header row.
 - **Column names only**: the header row has only the names under **Columns**.
 
@@ -739,13 +739,17 @@ A formula card can show a table as a chart. To show a chart:
 
 The chart uses the column names, column types and **Header row** setting of the [table view](#show-a-table). Each label is a value from one column, for example a month or a category. Each value column is a series in the chart.
 
-The **Labels** setting selects the label column:
+In chart view, each column under **Columns** also has a role select. The roles are:
 
-- **Automatic** (the default): the first **Text** or **Date** column. If the table has no such column, the labels are the row numbers.
-- **Row numbers**: the labels are 1, 2, 3 and so on.
-- A column: the values of that column are the labels.
+- **Label**: the values of this column are the labels. A chart has one label column.
+- **Series**: the column that splits the values into series. Refer to [Chart a Long Table](#chart-a-long-table). A chart has one series column.
+- **Value**: the chart shows the values of this column.
+- **Not shown**: the chart does not use this column.
+- **Automatic** (the default): the role that the chart gives the column. The select shows this role, for example **Automatic (Value)**.
 
-Under **Values**, select the columns that the chart shows. By default, the chart shows each **Money**, **Percent** and **Number** column. Click **Automatic** to go back to the default. A cell that is not a number shows as a gap in the chart.
+When you set **Label** or **Series** on a column, the column that had this role before goes back to **Automatic**.
+
+With **Automatic**, the first **Text** or **Date** column is the label column, and each **Money**, **Percent** and **Number** column is a value column. If no column is the label column, the labels are the row numbers: 1, 2, 3 and so on. To use the row numbers, set the **Text** and **Date** columns to **Not shown**. A cell that is not a number shows as a gap in the chart.
 
 The tooltip shows each value in the format of its column. Privacy mode hides **Money** values. The axis uses the format of the first value column, so put columns with the same type in one chart.
 
@@ -759,19 +763,15 @@ A **Donut** chart shows only the first value column. It shows the size of each v
 
 `QUERY_GROUP` with two dimensions gives a long table: one row for each pair of values, for example a month and a category. The chart can split such a table into series, so you do not have to change it into a wide table first.
 
-The **Series** setting selects the column that splits the values:
-
-- **Automatic** (the default): if a label shows in more than one row, the next **Text** or **Date** column after the label column. Otherwise, no column.
-- **None**: each value column is a series.
-- A column: each different value of that column is a series.
+Set the role of a column to **Series**, and each different value of that column is a series. With **Automatic**, the series column is the next **Text** or **Date** column after the label column, but only if a label shows in more than one row. To use no series column, set this column to **Not shown** or **Value**. Each value column is then a series.
 
 For example, `=QUERY_GROUP("expenses", "month", , "category")` gives one bar for each category in each month. Turn on **Stack** to show one stacked bar for each month.
 
 With a series column, the chart shows only the first value column. If a label and series pair has no row, its value is zero. If two rows have the same pair, the chart adds their values. If the chart has more than 20 series, the editor shows a warning, because some colors repeat. The tooltip shows only the series with a value that is not zero.
 
-For a **Donut** chart, the setting is **Outer ring**. The chart then has two rings. For example, `=QUERY_GROUP("expenses", "category group", , "category")` shows the category groups in the inner ring and their categories in the outer ring. Each slice of the inner ring is the sum of its outer slices, so the two rings always agree. The outer slices have lighter colors of their group color. The legend shows the groups.
+For a **Donut** chart, the role is **Outer ring**. The chart then has two rings. For example, `=QUERY_GROUP("expenses", "category group", , "category")` shows the category groups in the inner ring and their categories in the outer ring. Each slice of the inner ring is the sum of its outer slices, so the two rings always agree. The outer slices have lighter colors of their group color. The legend shows the groups.
 
-On a dashboard card, the chart has no axes and no legend, as the other report cards. Point to a bar, a point or a slice to see its values. A click on the chart does not open the transactions.
+On a dashboard card, the chart has no axes and no legend, as the other report cards. Point to a bar, a point or a slice to see its values. A click on a bar, a point or a slice can open its transactions. Refer to [See the Transactions of a Card](#see-the-transactions-of-a-card).
 
 The chart view has no font size, no conditional color and no totals.
 
@@ -783,6 +783,61 @@ When the card shows one value, the **Format** setting sets how the value shows. 
 - **Money**, **Percent**, **Number**, **Date** or **Text**: the value shows in that format.
 
 If the format cannot show the value, for example text with **Money**, the card shows the value as the formula gives it. The editor then shows a warning. To make your own format, use **Text** and a function such as `FORMATNUMBER` or `TEXT`.
+
+### See the Transactions of a Card
+
+A click on a part of a chart, a table cell or a value can open the transactions that make it. Actual opens the **All accounts** page with filters:
+
+- the conditions of the query, as filters. A query with **or** conditions, or an AQL query, becomes one filter with the name `Query: name`.
+- a filter for the group of the item, for example the category or the payee.
+- the date range of the query, or the date range of the period, for example the month.
+
+The filtered balance then shows the same amount as the item. Go back in your browser or the app to return to the card.
+
+Only some formulas can open transactions. The formula must use one of `QUERY_GROUP`, `QUERY_PIVOT` or `QUERY_TABLE`, or the `_COUNT` form of these functions. A [named formula](#reuse-a-formula-with-named-formulas) that uses one of them also works. The table can also go through these functions, which keep the cells as they are:
+
+- `SORT`
+- `FILTER`
+- `TAKE` and `DROP`
+- `CHOOSEROWS` and `CHOOSECOLS`
+
+For example, `=TAKE(SORT(QUERY_GROUP("expenses", "category"), 2, 1), 5)` gives the 5 categories with the largest spending, and each row can open its transactions. A formula that changes the values, for example `=QUERY_GROUP("expenses", "category") * -1`, cannot open transactions. Actual must find each row and each column of the table in the table of the function. If two rows or two columns are the same, Actual cannot find them, and the table does not open transactions.
+
+`QUERY_TABLE` works only for a query of transactions. If the query has **groupBy**, each **groupBy** item must be a field that the query also selects. A query without **groupBy** must select `id`.
+
+#### Charts
+
+A click on a bar, a point or a slice opens its transactions. For a **Donut** chart with two rings, a slice of the inner ring opens the transactions of its group. This works on a dashboard card and in the card editor.
+
+#### Tables
+
+- A value cell opens the transactions of its cell.
+- A label cell opens the transactions of its row.
+- In a table from `QUERY_PIVOT`, a cell of the header row opens the transactions of its column.
+- A cell of the totals column opens the transactions of its row, and a cell of the totals row opens the transactions of its column. The last cell of the totals row opens all of the transactions of the query.
+
+A total opens its transactions only if the table has all of the rows of the query. For example, after `TAKE` or `FILTER` removes rows, a column total does not open. After `CHOOSECOLS` removes columns, a row total does not open.
+
+On a phone, a table cell does not open its transactions.
+
+#### One Value
+
+In the card editor, a click on the value can open its transactions. On a dashboard card, a click on the value opens the card editor, as on the other report cards. These formulas can open their transactions:
+
+- `QUERY("name")` and `QUERY_COUNT("name")`.
+- `SUM`, `COUNT`, `AVERAGE`, `MIN` or `MAX` of one table that can open its transactions. For example, `=SUM(TAKE(QUERY_GROUP("expenses", "category", "asc"), 3))` opens the transactions of the 3 categories with the largest spending.
+
+On a phone, a click on the value does not open its transactions.
+
+`MIN` and `MAX` open the transactions of the cell that has the value. `COUNT` and `AVERAGE` open the same transactions as `SUM`, so the filtered balance is not the value on the card. When the value comes from only some cells of the table, the filters have one more filter, for example `SUM cells`, with the conditions of these cells.
+
+A formula that does more with the result, for example `=SUM(QUERY_GROUP("expenses", "category")) * 2` or `=QUERY("a") + QUERY("b")`, cannot open transactions.
+
+:::note
+
+In the card editor, a click opens the transactions only when the card has no changes that are not saved. Select **Save widget** first.
+
+:::
 
 ### Optional: conditional color
 

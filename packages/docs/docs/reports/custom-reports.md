@@ -43,6 +43,7 @@ Under Options, reports behavior can be changed
   - Transfers: include all transfers across on budget account. Transfers from on budget to off budget are not counted.
   - Off budget: include all transactions in off budget accounts. Transfers from on budget to off budget are not counted.
 - `Show uncategorized` will show transactions which have not been assigned a category.
+- `Unstack bars` shows the bars of each interval side by side, in place of one stacked bar. It is available for a Bar Graph in Time mode.
 
 Single Categories or entire Groups can be excluded from the Report by using the list on the bottom left side.
 Grayed out options in dropdown menus are not yet available for the chosen report.
