@@ -175,7 +175,20 @@ beforeEach(() => {
 
 describe('AQL queries in formulas', () => {
   it('sums a filter query as an amount', async () => {
-    expect(await run('=QUERY("coffee")')).toEqual({ value: -12.5, issues: [] });
+    expect(await run('=QUERY("coffee")')).toMatchObject({
+      value: -12.5,
+      issues: [],
+      // A click on the value opens the transactions of the query
+      valueSource: {
+        dateRange: null,
+        conditions: [
+          {
+            customName: 'Query: coffee',
+            queryFilter: { $and: [{ 'payee.name': { $like: '%cafe%' } }] },
+          },
+        ],
+      },
+    });
     expect(sentQueries.at(-1)).toMatchObject({
       table: 'transactions',
       filterExpressions: [{ 'payee.name': { $like: '%cafe%' } }],
@@ -185,16 +198,22 @@ describe('AQL queries in formulas', () => {
   });
 
   it('counts the rows of a filter query', async () => {
-    expect(await run('=QUERY_COUNT("coffee")')).toEqual({
+    expect(await run('=QUERY_COUNT("coffee")')).toMatchObject({
       value: 3,
       issues: [],
     });
   });
 
   it('gives a value query as an amount, and a $count as a count', async () => {
-    expect(await run('=QUERY("total")')).toEqual({ value: -12.5, issues: [] });
-    expect(await run('=QUERY("count")')).toEqual({ value: 3, issues: [] });
-    expect(await run('=QUERY("scheduleCount")')).toEqual({
+    expect(await run('=QUERY("total")')).toMatchObject({
+      value: -12.5,
+      issues: [],
+    });
+    expect(await run('=QUERY("count")')).toMatchObject({
+      value: 3,
+      issues: [],
+    });
+    expect(await run('=QUERY("scheduleCount")')).toMatchObject({
       value: -1250,
       issues: [],
     });
@@ -300,7 +319,7 @@ describe('QUERY_TABLE', () => {
   it('works inside other functions', async () => {
     expect(
       await run('=SUM(CHOOSECOLS(QUERY_TABLE("spendByPayee"), 2))'),
-    ).toEqual({ value: -15.5, issues: [] });
+    ).toMatchObject({ value: -15.5, issues: [] });
   });
 
   it('warns when the row limit cuts the rows', async () => {

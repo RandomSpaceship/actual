@@ -204,6 +204,8 @@ describe('executeFormula', () => {
     });
     expect(await run('=QUERY("a")', [], 'auto')).toEqual({
       value: 123.45,
+      // The transactions of the query
+      valueSource: { dateRange: null, conditions: [] },
       issues: [],
     });
   });

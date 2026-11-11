@@ -7,6 +7,7 @@ import {
   getQueryTransactionsFilter,
   getSourceCall,
   getTableClickFilter,
+  getValueCall,
   mapPickedTable,
   toFilterConditions,
 } from './formulaSourceMap';
@@ -87,6 +88,59 @@ describe('getSourceCall', () => {
     expect(functionOf('=Doubled', namedFormulas)).toBeNull();
     expect(functionOf('=Loop', namedFormulas)).toBeNull();
     expect(functionOf('=Unknown', namedFormulas)).toBeNull();
+  });
+});
+
+describe('getValueCall', () => {
+  it('gives a query in quotes', () => {
+    expect(getValueCall('=QUERY("a ""b""")', [])).toEqual({
+      kind: 'query',
+      queryName: 'a "b"',
+    });
+    expect(getValueCall('=query_count( "a" )', [])).toEqual({
+      kind: 'query',
+      queryName: 'a',
+    });
+  });
+
+  it('gives an aggregate of a table that can be followed', () => {
+    expect(
+      getValueCall('=MAX(TAKE(QUERY_GROUP("a", "category"), 3))', []),
+    ).toEqual({
+      kind: 'aggregate',
+      functionName: 'MAX',
+      argument: 'TAKE(QUERY_GROUP("a", "category"), 3)',
+    });
+  });
+
+  it('follows named formulas', () => {
+    const namedFormulas = [
+      { name: 'Total', formula: '=SUM(Spending)', uses: ['Spending'] },
+      {
+        name: 'Spending',
+        formula: '=QUERY_GROUP("a", "category")',
+        uses: [],
+      },
+    ];
+    expect(getValueCall('=total', namedFormulas)).toEqual({
+      kind: 'aggregate',
+      functionName: 'SUM',
+      argument: 'Spending',
+    });
+  });
+
+  it('gives null for other formulas', () => {
+    for (const formula of [
+      '=QUERY(A1)',
+      '=QUERY("a") + QUERY("b")',
+      '=SUM(QUERY_GROUP("a", "category"), 1)',
+      '=SUM(QUERY_GROUP("a", "category") * 2)',
+      '=SUM(QUERY("a"))',
+      '=MEDIAN(QUERY_GROUP("a", "category"))',
+      '=ROUND(QUERY("a"))',
+    ]) {
+      expect(getValueCall(formula, [])).toBeNull();
+    }
   });
 });
 

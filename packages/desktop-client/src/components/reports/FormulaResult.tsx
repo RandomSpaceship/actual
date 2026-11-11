@@ -1,6 +1,7 @@
 import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import type { FormulaTableColumnType } from '@actual-app/core/types/models';
+import { css } from '@emotion/css';
 
 import { useFormulaValueFormatter } from '#components/formula/formatFormulaValue';
 import { PrivacyFilter } from '#components/PrivacyFilter';
@@ -18,7 +19,14 @@ type FormulaResultProps = {
   staticFontSize?: number;
   customColor?: string | null;
   valueFormat?: 'auto' | FormulaTableColumnType;
+  // A click on the value opens its transactions
+  onOpenTransactions?: () => void;
 };
+
+const clickableValueClassName = css({
+  cursor: 'pointer',
+  ':hover': { textDecoration: 'underline' },
+});
 
 export function FormulaResult({
   value,
@@ -28,6 +36,7 @@ export function FormulaResult({
   staticFontSize = 32,
   customColor = null,
   valueFormat = 'auto',
+  onOpenTransactions,
 }: FormulaResultProps) {
   const formatFormulaValue = useFormulaValueFormatter();
 
@@ -80,6 +89,10 @@ export function FormulaResult({
         >
           <span
             aria-hidden="true"
+            className={
+              onOpenTransactions && !error ? clickableValueClassName : undefined
+            }
+            onClick={error ? undefined : onOpenTransactions}
             style={{
               whiteSpace: 'pre-wrap',
               textAlign: 'center',

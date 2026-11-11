@@ -284,10 +284,10 @@ describe('QUERY_GROUP', () => {
   it('works inside other functions', async () => {
     expect(
       await run('=INDEX(QUERY_GROUP("all", "category"), 2, 2)', 'value'),
-    ).toEqual({ value: -120, issues: [] });
+    ).toMatchObject({ value: -120, issues: [] });
     expect(
       await run('=SUM(QUERY_GROUP_COUNT("all", "category"))', 'value'),
-    ).toEqual({ value: 7, issues: [] });
+    ).toMatchObject({ value: 7, issues: [] });
   });
 
   it('gives an error for an unknown dimension', async () => {
@@ -554,6 +554,77 @@ describe('source map', () => {
       );
     });
     expect(sorted.sourceMap.isComplete).toBe(true);
+  });
+
+  it('gives the query for the value of all of a table', async () => {
+    for (const formula of [
+      '=SUM(QUERY_GROUP("all", "category"))',
+      '=COUNT(SORT(QUERY_GROUP("all", "category"), 2, -1))',
+      '=AVERAGE(QUERY_GROUP("all", "category"))',
+    ]) {
+      expect((await run(formula, 'value')).valueSource).toEqual({
+        dateRange: null,
+        conditions: [],
+      });
+    }
+  });
+
+  it('gives the row of a MIN or MAX value', async () => {
+    expect(
+      (await run('=MIN(QUERY_GROUP("all", "category"))', 'value')).valueSource,
+    ).toEqual({
+      dateRange: null,
+      conditions: [
+        { field: 'category', op: 'is', value: 'groceries', type: 'id' },
+      ],
+    });
+  });
+
+  it('joins the rows of a part of a table with "or"', async () => {
+    const sendMock = vi.mocked(send);
+    const otherSend = sendMock.getMockImplementation();
+    sendMock.mockImplementation((async (name: string, args: unknown) => {
+      if (name === 'make-filters-from-conditions') {
+        const { conditions } = args as {
+          conditions: Array<{ field: string; value: unknown }>;
+        };
+        return {
+          filters: conditions.map(condition => ({
+            [condition.field]: condition.value,
+          })),
+        };
+      }
+      return otherSend?.(name as never, args as never);
+    }) as typeof send);
+    const { value, valueSource } = await run(
+      '=SUM(TAKE(QUERY_GROUP("all", "category"), 2))',
+      'value',
+    );
+    expect(value).toBe(-170);
+    expect(valueSource).toEqual({
+      dateRange: null,
+      conditions: [
+        {
+          customName: 'SUM cells',
+          queryFilter: {
+            $or: [
+              { $and: [{ category: 'power' }] },
+              { $and: [{ category: 'groceries' }] },
+            ],
+          },
+        },
+      ],
+    });
+  });
+
+  it('gives no value transactions when the formula changes the value', async () => {
+    for (const formula of [
+      '=SUM(QUERY_GROUP("all", "category")) * 2',
+      '=SUM(QUERY_GROUP("all", "category"), 1)',
+      '=SUM(CHOOSECOLS(QUERY_GROUP("all", "category"), 2) * 2)',
+    ]) {
+      expect((await run(formula, 'value')).valueSource).toBeUndefined();
+    }
   });
 
   it('gives no source map when other functions change the cells or join tables', async () => {

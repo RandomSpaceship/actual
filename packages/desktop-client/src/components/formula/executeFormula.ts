@@ -53,12 +53,18 @@ import {
 } from './aqlSource';
 import {
   combineTransactionsFilters,
+  getAggregateTransactionsFilter,
   getDimensionTransactionsFilter,
   getQueryTransactionsFilter,
   getSourceCall,
+  getValueCall,
   mapPickedTable,
 } from './formulaSourceMap';
-import type { FormulaSourceMap, FormulaSourceRows } from './formulaSourceMap';
+import type {
+  FormulaSourceMap,
+  FormulaSourceRows,
+  TransactionsFilter,
+} from './formulaSourceMap';
 import { fetchQueryGroupRows } from './queryGroup';
 import type { QueryGroupResult } from './queryGroup';
 
@@ -434,6 +440,9 @@ export async function executeFormula({
   // The transactions of the table cells. Only for a table from one source
   // function call, such as =QUERY_GROUP("spending", "category").
   sourceMap?: FormulaSourceMap;
+  // The transactions of a single value, for example of =QUERY("spending") or
+  // =SUM(QUERY_GROUP("spending", "category"))
+  valueSource?: TransactionsFilter;
   issues: FormulaIssue[];
 }> {
   if (!formula || !formula.startsWith('=')) {
@@ -561,6 +570,40 @@ export async function executeFormula({
   if (evaluation.table && output !== 'value') {
     addTableCutIssue(evaluation.table, addIssue);
   }
+  // The table of a part of the formula alone, and its requests. The query
+  // results are already there from the formula. null: an error.
+  const evaluateSubFormula: EvaluateSubFormula = sourceFormula => {
+    const sourceNamedFormulas = resolveNamedFormulas(
+      [sourceFormula],
+      library,
+      Object.keys(namedExpressions ?? {}),
+      cardNamedFormulas,
+    );
+    if (sourceNamedFormulas.issues.some(issue => issue.severity === 'error')) {
+      return null;
+    }
+    // New request lists, so that they have only the requests of the
+    // part. The results are already there from the formula.
+    const sourceQueryContext = {
+      ...formulaQueryContext,
+      queryGroupRequests: new Map(),
+      queryTableNames: new Set<string>(),
+      budgetQueryRequests: new Map(),
+    };
+    const sourceEvaluation = evaluateFormulaWithContext({
+      formula: sourceFormula,
+      formulaQueryContext: sourceQueryContext,
+      locale: formulaLocale,
+      namedExpressions,
+      namedFormulas: sourceNamedFormulas.namedFormulas,
+    });
+    if (sourceEvaluation.cellError) return null;
+    return {
+      table: sourceEvaluation.table ?? [[sourceEvaluation.value]],
+      formulaQueryContext: sourceQueryContext,
+    };
+  };
+
   let sourceMap: FormulaSourceMap | undefined;
   if (evaluation.table && output !== 'value') {
     try {
@@ -571,43 +614,32 @@ export async function executeFormula({
         formulaQueryContext,
         sourceRows,
         resolveQuery,
-        evaluateSourceCall: sourceFormula => {
-          const sourceNamedFormulas = resolveNamedFormulas(
-            [sourceFormula],
-            library,
-            Object.keys(namedExpressions ?? {}),
-            cardNamedFormulas,
-          );
-          if (
-            sourceNamedFormulas.issues.some(issue => issue.severity === 'error')
-          ) {
-            return null;
-          }
-          // New request lists, so that they have only the requests of the
-          // source call. The results are already there from the formula.
-          const sourceQueryContext = {
-            ...formulaQueryContext,
-            queryGroupRequests: new Map(),
-            queryTableNames: new Set<string>(),
-            budgetQueryRequests: new Map(),
-          };
-          const sourceEvaluation = evaluateFormulaWithContext({
-            formula: sourceFormula,
-            formulaQueryContext: sourceQueryContext,
-            locale: formulaLocale,
-            namedExpressions,
-            namedFormulas: sourceNamedFormulas.namedFormulas,
-          });
-          if (sourceEvaluation.cellError) return null;
-          return {
-            table: sourceEvaluation.table ?? [[sourceEvaluation.value]],
-            formulaQueryContext: sourceQueryContext,
-          };
-        },
+        evaluateSourceCall: evaluateSubFormula,
       });
     } catch (err) {
       // The table is still right, only the clicks do not work
       console.error('Error making the formula source map:', err);
+    }
+  }
+
+  let valueSource: TransactionsFilter | undefined;
+  if (!evaluation.table && output !== 'table') {
+    try {
+      valueSource =
+        (await getValueSource({
+          formula,
+          value: evaluation.value,
+          namedFormulas: resolvedNamedFormulas.namedFormulas,
+          sourceRows,
+          resolveQuery,
+          evaluateSubFormula,
+        })) ?? undefined;
+    } catch (err) {
+      // The value is still right, only the click does not work
+      console.error(
+        'Error finding the transactions of the formula value:',
+        err,
+      );
     }
   }
 
@@ -624,7 +656,7 @@ export async function executeFormula({
   if (output === 'auto') {
     return evaluation.table
       ? { value: null, table: evaluation.table, spills, sourceMap, issues }
-      : { value: evaluation.value, spills, issues };
+      : { value: evaluation.value, spills, valueSource, issues };
   }
 
   if (evaluation.table) {
@@ -639,7 +671,7 @@ export async function executeFormula({
     return { value: null, table: evaluation.table, spills, issues };
   }
 
-  return { value: evaluation.value, spills, issues };
+  return { value: evaluation.value, spills, valueSource, issues };
 }
 
 async function prefetchQueryValues<T>({
@@ -942,6 +974,12 @@ export async function fetchQueryTable(
   };
 }
 
+// The table of a part of a formula alone, and its requests. null: an error.
+type EvaluateSubFormula = (formula: string) => {
+  table: FormulaTable;
+  formulaQueryContext: Required<FormulaQueryContext>;
+} | null;
+
 // The source map of a formula with one source call of QUERY_GROUP,
 // QUERY_PIVOT, QUERY_TABLE or a _COUNT form (see getSourceCall). The call can
 // be in a named formula, and in functions that only remove, move or sort rows
@@ -961,11 +999,7 @@ async function getFormulaSourceMap({
   formulaQueryContext: Required<FormulaQueryContext>;
   sourceRows: SourceRowsByCall;
   resolveQuery: QueryResolver;
-  // The table of the call alone, and its requests. null: an error.
-  evaluateSourceCall: (sourceFormula: string) => {
-    table: FormulaTable;
-    formulaQueryContext: Required<FormulaQueryContext>;
-  } | null;
+  evaluateSourceCall: EvaluateSubFormula;
 }): Promise<FormulaSourceMap | undefined> {
   const sourceCall = getSourceCall(formula, namedFormulas);
   if (!sourceCall) return undefined;
@@ -1026,6 +1060,58 @@ async function getFormulaSourceMap({
   };
   if (!sourceCall.isWrapped) return sourceMap;
   return mapPickedTable(table, sourceTable, sourceMap) ?? undefined;
+}
+
+// The transactions of a single value (see getValueCall). null: the value can
+// come from more than one place.
+async function getValueSource({
+  formula,
+  value,
+  namedFormulas,
+  sourceRows,
+  resolveQuery,
+  evaluateSubFormula,
+}: {
+  formula: string;
+  value: FormulaCellValue;
+  namedFormulas: ResolvedNamedFormula[];
+  sourceRows: SourceRowsByCall;
+  resolveQuery: QueryResolver;
+  evaluateSubFormula: EvaluateSubFormula;
+}): Promise<TransactionsFilter | null> {
+  if (typeof value !== 'number') return null;
+  const valueCall = getValueCall(formula, namedFormulas);
+  if (!valueCall) return null;
+
+  if (valueCall.kind === 'query') {
+    const { query } = resolveQuery(valueCall.queryName);
+    if (!query) return null;
+    return getQueryTransactionsFilter(
+      valueCall.queryName,
+      query.config,
+      getQueryDateRange(query.config),
+    );
+  }
+
+  const argumentFormula = `=${valueCall.argument}`;
+  const argument = evaluateSubFormula(argumentFormula);
+  if (!argument) return null;
+  const argumentSourceMap = await getFormulaSourceMap({
+    formula: argumentFormula,
+    table: argument.table,
+    namedFormulas,
+    formulaQueryContext: argument.formulaQueryContext,
+    sourceRows,
+    resolveQuery,
+    evaluateSourceCall: evaluateSubFormula,
+  });
+  if (!argumentSourceMap) return null;
+  return getAggregateTransactionsFilter(
+    valueCall.functionName,
+    value,
+    argument.table,
+    argumentSourceMap,
+  );
 }
 
 // The table view shows at most this part of a table. The formula still gets

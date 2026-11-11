@@ -419,6 +419,159 @@ export function getSourceCall(
   return innerCall && { ...innerCall, isWrapped: true };
 }
 
+// The functions of a single value that the value can open the transactions
+// of. COUNT and AVERAGE open the same transactions as SUM, so the filtered
+// balance is not the value. MIN and MAX open the cells with the value.
+const aggregateFunctionNames = [
+  'SUM',
+  'COUNT',
+  'AVERAGE',
+  'MIN',
+  'MAX',
+] as const;
+export type AggregateFunctionName = (typeof aggregateFunctionNames)[number];
+
+// A formula of one value from transactions. null: the value can come from
+// more than one place.
+export type ValueCall =
+  // QUERY or QUERY_COUNT of a query name in quotes
+  | { kind: 'query'; queryName: string }
+  // One of aggregateFunctionNames, of a table that getSourceCall can follow
+  | {
+      kind: 'aggregate';
+      functionName: AggregateFunctionName;
+      argument: string;
+    };
+
+export function getValueCall(
+  formula: string,
+  namedFormulas: ResolvedNamedFormula[],
+  // Upper case
+  followedNames: ReadonlySet<string> = new Set(),
+): ValueCall | null {
+  const body = formula.replace(/^\s*=/, '').trim();
+
+  const namedFormulaName = body.match(/^[A-Za-z_][\w.]*$/)?.[0];
+  if (namedFormulaName !== undefined) {
+    const upperName = namedFormulaName.toUpperCase();
+    const namedFormula = namedFormulas.find(
+      candidate => candidate.name.toUpperCase() === upperName,
+    );
+    if (!namedFormula || followedNames.has(upperName)) return null;
+    return getValueCall(
+      namedFormula.formula,
+      namedFormulas,
+      new Set([...followedNames, upperName]),
+    );
+  }
+
+  const call = body.match(/^([A-Za-z_][\w.]*)\s*\(/);
+  if (!call) return null;
+  const functionName = call[1].toUpperCase();
+  const callEnd = findCallEnd(body, call[0].length);
+  if (callEnd === null || body.slice(callEnd + 1).trim() !== '') return null;
+  const argumentTexts = splitArguments(body.slice(call[0].length, callEnd));
+  if (argumentTexts.length !== 1) return null;
+  const argument = argumentTexts[0].trim();
+
+  if (functionName === 'QUERY' || functionName === 'QUERY_COUNT') {
+    const quotedName = argument.match(/^"((?:[^"]|"")*)"$/);
+    return quotedName
+      ? { kind: 'query', queryName: quotedName[1].replaceAll('""', '"') }
+      : null;
+  }
+  const aggregateName = aggregateFunctionNames.find(
+    name => name === functionName,
+  );
+  if (
+    !aggregateName ||
+    !getSourceCall(argument, namedFormulas, followedNames)
+  ) {
+    return null;
+  }
+  return { kind: 'aggregate', functionName: aggregateName, argument };
+}
+
+// The transactions of a single value of an aggregate function, from the
+// table of its argument. null: a number cell has no transactions.
+export async function getAggregateTransactionsFilter(
+  functionName: AggregateFunctionName,
+  value: unknown,
+  table: TableValues,
+  sourceMap: FormulaSourceMap,
+): Promise<TransactionsFilter | null> {
+  // As in Excel, the functions use only the numbers of a table
+  const cells = table.flatMap((row, rowIndex) =>
+    row.flatMap((cell, columnIndex) =>
+      typeof cell === 'number' &&
+      (functionName !== 'MIN' && functionName !== 'MAX' ? true : cell === value)
+        ? [{ rowIndex, columnIndex }]
+        : [],
+    ),
+  );
+  if (cells.length === 0) return null;
+
+  const cellFilters: TransactionsFilter[] = [];
+  for (const { rowIndex, columnIndex } of cells) {
+    const rowFilter = sourceMap.rows[rowIndex] ?? null;
+    const columnFilter = sourceMap.columns?.[columnIndex] ?? null;
+    if (!rowFilter && !columnFilter) return null;
+    const cellFilter = combineTransactionsFilters(rowFilter, columnFilter);
+    if (!cellFilters.some(other => isEqual(other, cellFilter))) {
+      cellFilters.push(cellFilter);
+    }
+  }
+
+  const isAllOfTable =
+    functionName !== 'MIN' &&
+    functionName !== 'MAX' &&
+    sourceMap.isComplete &&
+    sourceMap.hasAllColumns;
+  if (isAllOfTable) return sourceMap.query;
+  if (cellFilters.length === 1) {
+    return combineTransactionsFilters(sourceMap.query, cellFilters[0]);
+  }
+
+  // The transactions page joins its filters with "and", so the cells become
+  // one AQL filter
+  const cellQueryFilters: ObjectExpression[] = [];
+  for (const cellFilter of cellFilters) {
+    const ruleConditions = cellFilter.conditions.filter(
+      condition => !('queryFilter' in condition),
+    );
+    const { filters } =
+      ruleConditions.length > 0
+        ? await send('make-filters-from-conditions', {
+            conditions: ruleConditions,
+          })
+        : { filters: [] };
+    cellQueryFilters.push({
+      $and: [
+        ...(cellFilter.dateRange
+          ? [
+              { date: { $gte: cellFilter.dateRange.start } },
+              { date: { $lte: cellFilter.dateRange.end } },
+            ]
+          : []),
+        ...filters,
+        ...cellFilter.conditions.flatMap(condition =>
+          'queryFilter' in condition ? [condition.queryFilter] : [],
+        ),
+      ],
+    });
+  }
+  return {
+    dateRange: sourceMap.query.dateRange,
+    conditions: [
+      ...sourceMap.query.conditions,
+      {
+        customName: t('{{function}} cells', { function: functionName }),
+        queryFilter: { $or: cellQueryFilters },
+      },
+    ],
+  };
+}
+
 // The arguments of a call, without the brackets. Commas in text, in
 // brackets and in array braces are not separators.
 function splitArguments(text: string): string[] {

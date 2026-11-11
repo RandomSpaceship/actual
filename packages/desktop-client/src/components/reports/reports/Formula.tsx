@@ -55,6 +55,7 @@ import { listNamedFormulaNames } from '#components/formula/resolveNamedFormulas'
 import type { CardNamedFormulas } from '#components/formula/resolveNamedFormulas';
 import { listQueryNames } from '#components/formula/resolveQuery';
 import type { FormulaIssue } from '#components/formula/resolveQuery';
+import { useFormulaTransactions } from '#components/formula/useFormulaTransactions';
 import { MobileBackButton } from '#components/mobile/MobileBackButton';
 import { MobilePageHeader, Page, PageHeader } from '#components/Page';
 import { FormulaResult } from '#components/reports/FormulaResult';
@@ -102,6 +103,9 @@ function FormulaInner({ widget }: FormulaInnerProps) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { isNarrowWidth } = useResponsive();
+  // Opens the transactions of a single value. The table and the charts open
+  // their own cells.
+  const transactions = useFormulaTransactions(null);
   const themeColors = useThemeColors();
 
   const [queries, setQueries] = useState(widget?.meta?.queries || {});
@@ -219,6 +223,7 @@ function FormulaInner({ widget }: FormulaInnerProps) {
     table,
     spills,
     sourceMap,
+    valueSource,
     isLoading: isExecuting,
     error,
     issues,
@@ -680,6 +685,11 @@ function FormulaInner({ widget }: FormulaInnerProps) {
                   value={result}
                   error={error}
                   loading={isExecuting}
+                  onOpenTransactions={
+                    valueSource && !hasUnsavedChanges && !isNarrowWidth
+                      ? () => transactions.openFilter(valueSource)
+                      : undefined
+                  }
                   fontSizeMode={fontSizeMode}
                   staticFontSize={staticFontSize}
                   customColor={customColor}

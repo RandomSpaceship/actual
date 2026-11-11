@@ -11,7 +11,10 @@ import type {
   FormulaTable,
   SimpleAccount,
 } from '#components/formula/executeFormula';
-import type { FormulaSourceMap } from '#components/formula/formulaSourceMap';
+import type {
+  FormulaSourceMap,
+  TransactionsFilter,
+} from '#components/formula/formulaSourceMap';
 import type { CardNamedFormulas } from '#components/formula/resolveNamedFormulas';
 import { resolveQuery } from '#components/formula/resolveQuery';
 import type {
@@ -56,6 +59,9 @@ export function useFormulaExecution(
   const [table, setTable] = useState<FormulaTable | null>(null);
   const [spills, setSpills] = useState(false);
   const [sourceMap, setSourceMap] = useState<FormulaSourceMap | null>(null);
+  const [valueSource, setValueSource] = useState<TransactionsFilter | null>(
+    null,
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issues, setIssues] = useState<FormulaIssue[]>(NO_ISSUES);
@@ -110,6 +116,7 @@ export function useFormulaExecution(
         setResult(null);
         setTable(null);
         setSourceMap(null);
+        setValueSource(null);
         setError('Formula must start with =');
         setIssues(NO_ISSUES);
         setIsLoading(false);
@@ -158,6 +165,9 @@ export function useFormulaExecution(
         setSourceMap(
           errorMessages.length > 0 ? null : (execution.sourceMap ?? null),
         );
+        setValueSource(
+          errorMessages.length > 0 ? null : (execution.valueSource ?? null),
+        );
         setError(errorMessages.length > 0 ? errorMessages.join('; ') : null);
         setIssues(execution.issues);
       } catch (err) {
@@ -168,6 +178,7 @@ export function useFormulaExecution(
         setTable(null);
         setSpills(false);
         setSourceMap(null);
+        setValueSource(null);
         setIssues(NO_ISSUES);
       } finally {
         if (!cancelled) {
@@ -195,5 +206,14 @@ export function useFormulaExecution(
     output,
   ]);
 
-  return { result, table, spills, sourceMap, isLoading, error, issues };
+  return {
+    result,
+    table,
+    spills,
+    sourceMap,
+    valueSource,
+    isLoading,
+    error,
+    issues,
+  };
 }
