@@ -15,8 +15,8 @@ import {
 const food = { type: 'query' as const, name: 'food' };
 
 const pages: DashboardPageEntity[] = [
-  { id: 'main', name: 'Main', tombstone: false },
-  { id: 'bills', name: 'Bills', tombstone: false },
+  { id: 'main', name: 'Main', tombstone: false, sort_order: 1 },
+  { id: 'bills', name: 'Bills', tombstone: false, sort_order: 2 },
 ];
 
 function formulaWidget(
